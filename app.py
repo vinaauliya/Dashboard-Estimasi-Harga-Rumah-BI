@@ -11,8 +11,7 @@ from sklearn.neighbors import NearestNeighbors
 from bokeh.plotting import figure
 from bokeh.embed import components
 from bokeh.models import ColumnDataSource, HoverTool
-from bokeh.layouts import column
-from bokeh.models import Span # Span untuk Garis Nol Residual Plot
+#from bokeh.layouts import column
 
 # Inisialisasi variabel dan fitur
 app = Flask(__name__)
@@ -35,50 +34,36 @@ fitur_kolom = fitur_penting
 # Placeholder untuk fitur lengkap dan nilai default
 FITUR_LENGKAP = []
 NILAI_DEFAULT = {}
-sample_data_df = None
-SHAP_EXPLAINER = None
-BASE_VALUE_SHAP = 0.0 # E[f(x)]
 
 # memuat aset dan model
 pipeline_lin = None
 pipeline_lgbm = None
+sample_data_df = None
+SHAP_EXPLAINER = None
+BASE_VALUE_SHAP = 0.0 # E[f(x)]
 
 
-# Jika BASE_VALUE_SHAP adalah numpy.float64, ubah ke float standar:
+# Jika BASE_VALUE_SHAP adalah numpy.float64, ubah ke float standar
 try:
     BASE_VALUE_SHAP = float(BASE_VALUE_SHAP)
 except TypeError:
     # Tangani jika BASE_VALUE_SHAP sudah diubah atau bukan ndarray
     pass
 
-# Metrik Model (Diambil dari Data UJI/Test Data) - STATIS
-#metrik_model = {
- #  'Linear Regression': {'R2': 0.8867, 'RMSE': 29473.87, 'MAE': 18287.70},
-  #  'LightGBM': {'R2': 0.8874, 'RMSE': 29393.12, 'MAE': 17255.12}
-#}
-
-# Data Feature Importance
-#FEATURE_IMPORTANCE_DATA = {
- #   'feature': fitur_penting,
-    # Nilai ini tetap dipertahankan untuk Plot Importance
-  #  'importance': [95.5, 85.2, 70.0, 65.5, 50.1, 45.3, 30.5, 25.0, 15.2, 10.0]
-#}
-
-# Rentang slider yang ditentukan (perlu disesuaikan dengan data riil Anda)
+# Rentang nilai fitur yang ditentukan
 RENTANG_FITUR = {
-    'GrLivArea': (334, 4676), 'TotalBsmtSF': (0, 6110), 'GarageArea': (0, 1418),
-    'BsmtFinSF1': (0, 5644), 'LotArea': (1300, 215245), '1stFlrSF': (334, 4692), # Perbaiki typo 1stFlF
+    'GrLivArea': (334, 5642), 'TotalBsmtSF': (0, 6110), 'GarageArea': (0, 1418),
+    'BsmtFinSF1': (0, 5644), 'LotArea': (1300, 215245), '1stFlrSF': (334, 4692), 
     'OpenPorchSF': (0, 547), 'MasVnrArea': (0, 1600), 'BsmtUnfSF': (0, 2336),
     'LotFrontage': (21, 313)
 }
 
-#fungsi transformasi
+#fungsi transformasi data 
 def get_transformed_feature_names(column_transformer):
     """
     Mengekstrak nama fitur setelah melewati ColumnTransformer
     """
-    
-    # Coba metode get_feature_names_out 
+    # mengambil nama kolom secara otomatis
     if hasattr(column_transformer, 'get_feature_names_out'):
         # Pastikan kita hanya mendapatkan transformer 
         try:
@@ -100,7 +85,7 @@ def get_transformed_feature_names(column_transformer):
              names = transformer.get_feature_names_out(features)
              output_features.extend(names)
         elif hasattr(transformer, 'categories_'):
-            # Jika itu OneHotEncoder lama
+            # Jika itu OneHotEncoder 
             for i, feature_name in enumerate(features):
                 for category in transformer.categories_[i]:
                     output_features.append(f'{feature_name}_{category}')
@@ -115,17 +100,17 @@ try:
     pipeline_lin = joblib.load(model_linear)
     pipeline_lgbm = joblib.load(model_lgbm)
 
-    # Muat aset fitur lengkap
+    # Muat aset fitur lengkap & nilai default
     FITUR_LENGKAP = joblib.load(fitur_penuh)
     NILAI_DEFAULT = joblib.load(nilai_default)
 
-    # Muat data sample
+    # Muat data sample (train) dengan fitur penting
     sample_data_df = pd.read_csv(sample_data)
 
-    # Inisialisasi SHAP Explainer
+    #memisahkan model dan transformer
     try:
-        lgbm_model_only = pipeline_lgbm.named_steps['estimator']
-        pipeline_transformer = pipeline_lgbm[:-1] # Mengambil semua langkah sebelum model akhir
+        model_lgbm = pipeline_lgbm.named_steps['estimator']
+        pipeline_transformer = pipeline_lgbm[:-1] # Mengambil semua langkah transformer sebelum model akhir
 
         # Ambil ColumnTransformer dari pipeline_transformer
         if hasattr(pipeline_transformer, 'steps') and len(pipeline_transformer.steps) > 0:
@@ -134,26 +119,25 @@ try:
             # Jika pipeline_lgbm hanya ColumnTransformer diikuti model:
             column_transformer = pipeline_lgbm['preprocessor']
 
-        # Panggil fungsi helper
+        # menyimpan ke variabel global
         global FITUR_LENGKAP_TRANSFORMED
         FITUR_LENGKAP_TRANSFORMED = get_transformed_feature_names(column_transformer)
-
         print(f"Total Fitur setelah transformasi: {len(FITUR_LENGKAP_TRANSFORMED)}", file=sys.stderr)    
     except KeyError:
         # Jika pipeline hanya berisi model
-        lgbm_model_only = pipeline_lgbm
+        model_lgbm = pipeline_lgbm
         pipeline_transformer = None
 
     # INISIALISASI SHAP TREEEXPLAINER
-    SHAP_EXPLAINER = shap.TreeExplainer(lgbm_model_only)
+    SHAP_EXPLAINER = shap.TreeExplainer(model_lgbm)
 
-    # Tentukan Base Value SHAP (E[f(x)])
+    # Tentukan Base Value SHAP / nilai rata-rata seluruh ouput (E[f(x)])
     if isinstance(SHAP_EXPLAINER.expected_value, list):
         BASE_VALUE_SHAP = SHAP_EXPLAINER.expected_value[0]
     else:
         BASE_VALUE_SHAP = SHAP_EXPLAINER.expected_value
         
-    print(f"SHAP Explainer berhasil diinisialisasi. Base value: ${int(BASE_VALUE_SHAP):,}.", file=sys.stderr)
+    print(f"SHAP Explainer berhasil diinisialisasi. Base value: ${int(BASE_VALUE_SHAP):,}.")
 
 
     # PEMBERSIHAN DATA AWAL & VALIDASI SalePrice
@@ -165,7 +149,7 @@ try:
     # Jika SalePrice hilang, set sample_data_df ke None
     if 'SalePrice' not in sample_data_df.columns:
         print("PERINGATAN KRITIS: Kolom 'SalePrice' hilang dari sample_data.csv! Kinerja rata-rata akan N/A.", file=sys.stderr)
-        sample_data_df = None # Set ke None agar terdeteksi error pada fungsi lain
+        sample_data_df = None 
     else:
         # Saring DataFrame hanya untuk kolom yang diperlukan dan membuat salinan
         # Gunakan hanya kolom yang tersedia untuk menghindari KeyError
@@ -219,18 +203,18 @@ def buat_plot_fitur_dampak(model, feature_to_sim, base_input_dict, feature_range
         # Tentukan rentang dan nilai default
         min_val, max_val = feature_ranges.get(feature_to_sim, (0, 1000))
         
+        # Buat 50 titik di antara min dan max
+        sim_values = np.linspace(min_val, max_val, n_points)
+
         #hitung harga input saat ini dan current value
         base_df = buat_input_df_whatif(base_input_dict)
         base_price_whatif = np.maximum(0, model.predict(base_df)[0])
         current_val_whatif = float(base_input_dict.get(feature_to_sim, NILAI_DEFAULT.get(feature_to_sim, 0)))
 
-        # Buat 50 titik di antara min dan max
-        sim_values = np.linspace(min_val, max_val, n_points)
-
         # Siapkan array prediksi
         predicted_prices = []
         
-        # Buat DataFrame input dasar (fitur lain tetap)
+        # Buat DataFrame input dasar 
         base_df_dict = {}
         for k, v in base_input_dict.items():
              try:
@@ -318,7 +302,7 @@ def buat_plot_fitur_dampak(model, feature_to_sim, base_input_dict, feature_range
             marker_source_predict = ColumnDataSource(data={
             'x' : [predict_val],
             'y' : [predict_price],
-            'label' : [f"Input prediksi ({int(predict_val):,})"]
+            'label' : [f"Input Estimasi ({int(predict_val):,})"]
             })
 
             marker_renderer_predict = p.scatter(
@@ -330,7 +314,7 @@ def buat_plot_fitur_dampak(model, feature_to_sim, base_input_dict, feature_range
                 fill_color="#dc3545", 
                 line_color="black", 
                 line_width=2,
-                legend_label=f"Input Prediksi ({int(predict_val):,})"
+                legend_label=f"Input Estimasi ({int(predict_val):,})"
             )
 
             # Tambahkan Hover tool khusus untuk marker ini
@@ -370,7 +354,7 @@ def simulate_feature_impact():
 
 
         # Tentukan fitur yang akan disimulasikan
-        # ambil dari input AJAX (seharusnya 'whatifFeature' dari form)
+        # ambil dari input AJAX 
         feature_to_sim = data.get('whatifFeature') 
         if feature_to_sim not in fitur_penting:
             print(f"DEBUG ERROR: Fitur {feature_to_sim} tidak ada di fitur_penting.", file=sys.stderr)
@@ -507,7 +491,7 @@ def create_shap_waterfall_plot(shap_values, feature_names, base_value, predicted
     
     return p
 
-# Fungsi Umum dan Pembantu 
+#Fungsi penerjemah antara input yang diberikan pengguna di website, agar bisa input 10 data saja
 def buat_input_df_whatif(input_dict_hanya_penting):
     """
     Mengisi dictionary lengkap dengan nilai default, lalu menimpa dengan
@@ -532,7 +516,7 @@ def buat_input_df_whatif(input_dict_hanya_penting):
     return pd.DataFrame([input_dict_lengkap], columns=FITUR_LENGKAP)
 
 
-# Fungsi Mencari Sampel Terdekat (Untuk Kinerja Dinamis) 
+# Fungsi Mencari Sampel Terdekat untuk referensi data digunakan untuk evaluasi Kinerja Dinamis
 def cari_sampel_terdekat(df_sample, input_data_dict, k=20):
     """
     Mencari k data sampel yang paling mirip dengan input pengguna (berdasarkan 10 fitur penting).
@@ -580,7 +564,7 @@ def cari_sampel_terdekat(df_sample, input_data_dict, k=20):
         print(f"Gagal NN: Jumlah kolom tidak konsisten (Sampel: {X_sample.shape[1]}, Input: {X_new.shape[1]}).", file=sys.stderr)
         return None
 
-    # 3. Gunakan Nearest Neighbors untuk mencari k terdekat
+    # Gunakan Nearest Neighbors untuk mencari k terdekat
     n_neighbors = min(k, len(df_sample))
 
     # Penanganan n_neighbors < 1
@@ -638,7 +622,7 @@ def hitung_perbedaan_estimasi_vs_aktual(df_subset, model):
         # Salin data dari subset ke dataframe input
         data_for_prediction.loc[:, cols_to_copy] = df_subset[cols_to_copy].values
 
-        # Lakukan prediksi
+        # prediksi
         estimated_prices = model.predict(data_for_prediction)
 
         # Pastikan output prediksi tidak negatif
@@ -679,7 +663,7 @@ def hitung_rekomendasi(current_input_dict):
 
     delta_to_test = [10, 50, 100]
 
-    # Pastikan input dikonversi ke float untuk base price calculation
+    # Pastikan input dikonversi ke float untuk perhitungan harga dasar
     input_dict_base_float = {}
     for k, v in current_input_dict.items():
         try:
@@ -752,7 +736,7 @@ def index():
     if sample_data_df is None or pipeline_lgbm is None or pipeline_lin is None:
         return "Aplikasi tidak dapat dimuat. Cek log server untuk FileNotFoundError atau masalah data.", 500
 
-    # 1. Tentukan Harga Awal Default (untuk Estimasi Statis)
+    # Tentukan Harga Awal Default (untuk Estimasi)
     input_base_default = {}
 
     if sample_data_df is not None and not sample_data_df.empty: 
@@ -775,8 +759,8 @@ def index():
     base_price_initial = np.maximum(0, pipeline_lgbm.predict(df_base_default)[0])
 
 
-    # --- 2. Hitung Marker Default untuk Residual Plot ---
-    # Pada saat load, kita menggunakan input_base_default. 
+    # Hitung Marker Default untuk Residual Plot
+    # Pada saat load, gunakan input_base_default. 
     # Kita cari residual rata-rata dari sampel terdekat.
     marker_x_initial = base_price_initial 
     marker_y_initial = 0.0
@@ -785,7 +769,7 @@ def index():
         df_relevan_initial = cari_sampel_terdekat(sample_data_df, input_base_default, k=20)
         if df_relevan_initial is not None and not df_relevan_initial.empty:
             eval_initial = hitung_perbedaan_estimasi_vs_aktual(df_relevan_initial, pipeline_lgbm)
-            # eval_initial.get('average_residual') SUDAH float karena perbaikan di fungsi tersebut
+            eval_initial.get('average_residual') 
             marker_y_initial = eval_initial.get('average_residual', 0.0)
     
     # Placeholder untuk SHAP Plot saat load awal
@@ -793,20 +777,18 @@ def index():
     script_shap_initial, div_shap_initial = components(shap_plot_initial)
 
 
-    # 4. Dapatkan komponen Bokeh
+    # Dapatkan komponen Bokeh
     # Membuat figure kosong untuk variabel yang tidak digunakan agar tidak terjadi NameError
     scatter = figure(height=1, width=1, toolbar_location=None, outline_line_color=None, min_border=0)
     comparison_plot = figure(height=1, width=1, toolbar_location=None, outline_line_color=None, min_border=0)
-    
-    #script_residual, div_residual = components(residual_plot) 
-    #script_imp, div_imp = components(importance_plot)
+
     script_scatter, div_scatter = components(scatter)
     script_comparison, div_comparison = components(comparison_plot)
 
     # Gabungkan semua script yang ada
     full_script =  script_scatter + script_comparison + script_shap_initial
 
-    # 5. Hitung metrik kinerja sampel awal (KINERJA GLOBAL)
+    # Hitung metrik kinerja sampel awal (KINERJA GLOBAL)
     if sample_data_df is not None and not sample_data_df.empty:
         perbedaan_lgbm = hitung_perbedaan_estimasi_vs_aktual(sample_data_df, pipeline_lgbm)
         perbedaan_lin = hitung_perbedaan_estimasi_vs_aktual(sample_data_df, pipeline_lin)
@@ -814,7 +796,6 @@ def index():
         perbedaan_lgbm = {'average_diff': 'N/A (DATA TIDAK ADA)', 'average_percent_error': 'N/A (DATA TIDAK ADA)', 'average_residual': 0.0}
         perbedaan_lin = {'average_diff': 'N/A (DATA TIDAK ADA)', 'average_percent_error': 'N/A (DATA TIDAK ADA)', 'average_residual': 0.0}
 
-    # PERBAIKAN: Konversi average_residual di sample_evaluation ke float standar (meskipun sudah dikonversi di fungsi, ini memastikan)
     sample_evaluation_metrics = {
         'LightGBM': {
              'average_diff': perbedaan_lgbm['average_diff'],
@@ -828,17 +809,14 @@ def index():
         }
     }
 
-    # 6. Kirim data ke template
+    # Kirim data ke template
     return render_template(
         'dashboard.html',
         bokeh_script=full_script,
-        #bokeh_div_residual=div_residual, 
-        #bokeh_div_importance=div_imp,
         bokeh_div_scatter=div_scatter, 
         bokeh_div_comparison=div_comparison,
         bokeh_div_shap=div_shap_initial,
-        feature_columns=fitur_kolom, # Asumsi fitur_kolom didefinisikan
-        #model_metrics=metrik_model,
+        feature_columns=fitur_kolom, 
         sample_evaluation=sample_evaluation_metrics,
         feature_ranges=RENTANG_FITUR,
         default_base_price=f"$ {int(base_price_initial):,}",
@@ -849,9 +827,7 @@ def index():
 def predict():
     global LAST_PREDICT_INPUT
 
-    # --- INISIALISASI FALLBACK KRITIS ---
-    # Jika logic SHAP gagal, ini mencegah UnboundLocalError
-    # Ganti pesan fallback agar lebih informatif
+    # --- INISIALISASI FALLBACK ---
     script_shap = ""
     div_shap = "<div>Gagal memuat SHAP Plot atau Plot kosong.</div>" 
     rekomendasi_list = []
@@ -862,7 +838,7 @@ def predict():
         form_data = request.get_json() if request.is_json else request.form.to_dict()
         input_dict_for_base_df = {}
 
-        # 1. Validasi Input Pengguna
+        # Validasi Input Pengguna
         for key in fitur_penting:
             val = form_data.get(key)
             if val is not None and str(val).strip() != '':
@@ -886,15 +862,15 @@ def predict():
         price_lgbm = np.maximum(0, price_lgbm)
         price_lin = np.maximum(0, price_lin)
 
-        # Hitung Kinerja Lokal/Dinamis ---
+        # Hitung Kinerja Lokal/Dinamis
         avg_residual_lgbm = 0.0 # Default
         
         if sample_data_df is not None and not sample_data_df.empty:
-            # 1. Cari 20 sampel yang paling relevan
+            # Cari 20 sampel yang paling relevan
             df_relevan = cari_sampel_terdekat(sample_data_df, input_dict_for_base_df, k=20)
 
             if df_relevan is not None and not df_relevan.empty:
-                # 2. Hitung metrik lokal menggunakan sampel yang relevan (KINERJA DINAMIS)
+                # Hitung metrik lokal menggunakan sampel yang relevan (KINERJA DINAMIS)
                 perbedaan_lgbm = hitung_perbedaan_estimasi_vs_aktual(df_relevan, pipeline_lgbm)
                 perbedaan_lin = hitung_perbedaan_estimasi_vs_aktual(df_relevan, pipeline_lin)
                 
@@ -918,8 +894,7 @@ def predict():
 
         # Logika SHAP dan Rekomendasi 
         try:
-            # 1. Transformasi Data Input
-            # Asumsi pipeline_transformer sudah didefinisikan (pipeline_lgbm[:-1])
+            # Transformasi Data Input
             X_input = input_df_final.copy()
             if pipeline_transformer is not None:
                 # Transformasi input: Buat salinan input_df_final untuk mencegah side effect
@@ -941,13 +916,12 @@ def predict():
                  print("Warning: Input SHAP bukan DataFrame atau NumPy array.", file=sys.stderr)
 
 
-            # 2. Hitung SHAP Values
+            # Hitung SHAP Values
             if SHAP_EXPLAINER is None:
                 raise Exception("SHAP Explainer belum diinisialisasi.")
                 
             shap_values_result = SHAP_EXPLAINER.shap_values(X_input_for_shap)
             
-            # PERBAIKAN KRITIS: Amankan akses nilai SHAP
             if isinstance(shap_values_result, list):
                 # LightGBM TreeExplainer untuk model regresi sering mengembalikan [array_shap_values]
                 shap_values_raw = shap_values_result[0]
@@ -957,11 +931,11 @@ def predict():
             else:
                 raise TypeError(f"Tipe data SHAP values tidak terduga: {type(shap_values_result)}")
 
-            # Jika shap_values_raw adalah array 2D (contohnya array([[...]])), kita flatkan
+            # Jika shap_values_raw adalah array 2D
             if shap_values_raw.ndim > 1:
                 shap_values_raw = shap_values_raw.flatten()
             
-            # 3. Tentukan 10 Fitur Teratas untuk Plot (Logika tetap sama)
+            # Tentukan 10 Fitur Teratas untuk Plot (Logika tetap sama)
             abs_shap_values = np.abs(shap_values_raw)
             # Urutkan semua indeks berdasarkan nilai absolut SHAP (dari terkecil ke terbesar)
             sorted_indices = np.argsort(abs_shap_values)
@@ -984,7 +958,7 @@ def predict():
                 # Gunakan FITUR_LENGKAP
                 top_feature_names = [FITUR_LENGKAP_TRANSFORMED[i] for i in top_indices] 
 
-                # 4. Buat Plot SHAP
+                # Buat Plot SHAP
                 # Pastikan BASE_VALUE_SHAP dikonversi ke float Python standar untuk fungsi create_shap_waterfall_plot
                 base_value_float = float(BASE_VALUE_SHAP[0]) 
 
@@ -998,7 +972,7 @@ def predict():
                 # Konversi Plot Bokeh ke components
                 script_shap, div_shap = components(shap_plot) 
 
-                # 5. Hitung Rekomendasi
+                # Hitung Rekomendasi
                 rekomendasi_list = hitung_rekomendasi(input_dict_for_base_df)
                 
         except Exception as e:
@@ -1013,9 +987,6 @@ def predict():
             'lgbm_price': f"$ {int(price_lgbm):,}",
             'lin_reg_price': f"$ {int(price_lin):,}",
             'best_model_name': best_model_name,
-
-            # Metrik Evaluasi Model (R2/RMSE/MAE dari Data Uji) - AKURASI STATIS
-            #'model_evaluation': metrik_model,
 
             # Metrik Kinerja Sampel (MAE/% Error dari Sampel LOKAL) - KINERJA DINAMIS
             'sample_evaluation': {
@@ -1032,10 +1003,6 @@ def predict():
                     'count': perbedaan_lin.get('count', 0)
                 }
             },
-            
-            # Output Plot Residual Baru
-            #'new_residual_script': script_new_res,
-            #'new_residual_div': div_new_res,
             
             # Output Plot SHAP BARU
             'bokeh_div_shap': div_shap,
@@ -1056,7 +1023,7 @@ def predict():
         # Mengembalikan 500 dengan pesan error yang aman (non-numpy)
         return jsonify({'error': error_msg, 'type': type(e).__name__}), 500
 
-# ROUTE /predict_whatif (MODIFIKASI: Menggunakan Residual Rata-rata dari Sampel Terdekat)
+# ROUTE /predict_whatif (MMenggunakan Residual Rata-rata dari Sampel Terdekat)
 @app.route('/predict_whatif', methods=['POST'])
 def predict_whatif():
     try:
@@ -1065,28 +1032,28 @@ def predict_whatif():
 
         form_data = request.form.to_dict()
 
-        # 1. Mengumpulkan nilai dari 10 fitur input dan memvalidasinya (Input Base)
+        # Mengumpulkan nilai dari 10 fitur input dan memvalidasinya (Input Base)
         fitur_input_dict_base = {}
         for k in fitur_penting:
             v = form_data.get(k)
             try:
-                # Perbaikan: Jika v kosong/None, gunakan default. Jika tidak, konversi ke float.
+                # Jika v kosong/None, gunakan default. Jika tidak, konversi ke float.
                 val = float(v) if v and str(v).strip() else NILAI_DEFAULT.get(k, 0)
             except (ValueError, TypeError):
                 val = NILAI_DEFAULT.get(k, 0)
             fitur_input_dict_base[k] = np.maximum(0, val) # Nilai fitur BASE/Awal (numerik)
 
-        # 2. Hitung Harga DASAR (Base Price)
+        # itung Harga DASAR (Base Price)
         input_df_base = buat_input_df_whatif(fitur_input_dict_base)
         base_price_raw = pipeline_lgbm.predict(input_df_base)
         base_price = np.maximum(0, base_price_raw[0]) # HARGA NUMERIK
 
-        # 3. Persiapan What-If
+        # Persiapan What-If
         fitur_input_dict_whatif = fitur_input_dict_base.copy()
         selected_feature = form_data.get('whatifFeature')
         new_value_str = form_data.get('whatifValue')
 
-        # 4. Penanganan Kasus Jika Input What-If Kosong/Tidak Valid
+        # Penanganan Jika Input What-If Kosong/Tidak Valid
         is_whatif_valid = False
         base_value_of_feature = fitur_input_dict_base.get(selected_feature, 0.0)
         new_value_for_output = base_value_of_feature # Default: tidak ada perubahan
@@ -1104,7 +1071,7 @@ def predict_whatif():
             except ValueError:
                 pass
 
-        # 5. Hitung Harga WHAT-IF
+        # Hitung Harga WHAT-IF
         if is_whatif_valid:
             input_df_whatif = buat_input_df_whatif(fitur_input_dict_whatif)
             price_lgbm_raw = pipeline_lgbm.predict(input_df_whatif)
@@ -1118,45 +1085,35 @@ def predict_whatif():
         current_pred_y = 0.0 # Default: Residual = 0
         
         if sample_data_df is not None and not sample_data_df.empty:
-            # A. Cari properti terdekat dari data sampel (menggunakan input_dict_whatif)
+            # Cari properti terdekat dari data sampel (menggunakan input_dict_whatif)
             k = 20
             # Gunakan input What-If yang telah dimodifikasi untuk mencari sampel terdekat
             df_relevan = cari_sampel_terdekat(sample_data_df, fitur_input_dict_whatif, k=k)
             
             if df_relevan is not None and not df_relevan.empty:
-                # B. Hitung Residual Rata-rata dari sampel terdekat (Actual - Prediction)
+                # Hitung Residual Rata-rata dari sampel terdekat (Actual - Prediction)
                 # Gunakan hitung_perbedaan_estimasi_vs_aktual yang telah di-update
                 eval_lokal = hitung_perbedaan_estimasi_vs_aktual(df_relevan, pipeline_lgbm)
                 
-                # C. Ambil Residual Rata-rata sebagai koordinat Y marker
+                # Ambil Residual Rata-rata sebagai koordinat Y marker
                 current_pred_y = eval_lokal.get('average_residual', 0.0)
                 
                 print(f"Residual Rata-rata dari {len(df_relevan)} sampel terdekat (Y marker): {current_pred_y:,.0f}", file=sys.stdout)
                 
-        # 7. BUAT RESIDUAL PLOT BARU DENGAN MARKER DINAMIS
-
-        
-        # Dapatkan komponen Bokeh untuk plot baru
-        #script_new_res, div_new_res = components(new_residual_plot)
-        
-        # 8. Hitung Rekomendasi
+        # Hitung Rekomendasi
         rekomendasi = hitung_rekomendasi(fitur_input_dict_whatif)
 
-        # 9. Kembalikan hasil (termasuk komponen plot baru)
+        # Kembalikan hasil (termasuk komponen plot baru)
         return jsonify({
             'estimated_price': price_lgbm,
             'base_price': base_price,
             'recommendations': rekomendasi,
             
-            # OUTPUT TAMBAHAN UNTUK PEMBARUAN PLOT DI JS
-            #'new_residual_script': script_new_res,
-            #'new_residual_div': div_new_res,
-            
             # Variabel untuk catatan/display di frontend
             'selected_feature': selected_feature,
             'new_value': new_value_for_output,
             'base_value_before_whatif': base_value_of_feature,
-            'residual_marker': current_pred_y # Tambahkan ini untuk debugging/display
+            'residual_marker': current_pred_y 
         })
         # -------------------------------------------------------------
 
@@ -1164,6 +1121,7 @@ def predict_whatif():
         error_msg = f"Gagal saat estimasi What-If: {type(e).__name__}: {str(e)}"
         traceback.print_exc(file=sys.stderr)
         return jsonify({'error': error_msg}), 500
+
+
 if __name__ == '__main__':
-    # Pastikan file dashboard.html ada di folder 'templates'
     app.run(debug=True)
